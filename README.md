@@ -6,7 +6,7 @@ An end-to-end, production-hardened customer support automation pipeline built in
 
 ## System Architecture
 
-![n8n AI Support Triage Architecture](screenshots/01-n8n-ai-support-ticket-triage-architecture.png)
+![n8n AI Support Triage Architecture](01-n8n-ai-support-ticket-triage-architecture.png)
 
 ### Four-Stage Pipeline Breakdown
 
@@ -30,27 +30,27 @@ An end-to-end, production-hardened customer support automation pipeline built in
 ### 1. Airtable Master Support Log (`Support_Tickets`)
 Tracks all inbound tickets with AI classifications, VIP flags (`Is_VIP`), drafted responses, status (`Auto-Drafted` vs. `Escalated`), and synced Salesforce Case IDs.
 
-![Airtable Master Support Log](screenshots/02-airtable-support-tickets-master-log.png)
+![Airtable Master Support Log](02-airtable-support-tickets-master-log.png)
 
 ### 2. Salesforce VIP Case Detail & Custom `AI Draft Response`
 Demonstrates automated CRM contact association (`Marcus Vance` / `Enterprise Client Corp`), `Escalated` status assignment, External ID deduplication (`Idempotency_Key__c`), and custom field population (`AI_Draft_Response__c`).
 
-![Salesforce VIP Case Detail](screenshots/03-salesforce-vip-case-detail-ai-draft.png)
+![Salesforce VIP Case Detail](03-salesforce-vip-case-detail-ai-draft.png)
 
 ### 3. Salesforce Open Cases Queue (VIP Contact + Web Submitters)
 Shows recognized CRM contacts (`Contact Name`) alongside net-new inbound web tickets (`Web Name`) inside the active support queue.
 
-![Salesforce Open Cases Queue](screenshots/04-salesforce-support-cases-queue.png)
+![Salesforce Open Cases Queue](04-salesforce-support-cases-queue.png)
 
 ### 4. Real-Time Slack Escalation Alerts (`#support-escalations`)
 Only high-severity and VIP tickets trigger immediate Slack alerts containing the customer's VIP tier, suggested AI reply, and direct Salesforce Case ID.
 
-![Slack VIP Support Escalations](screenshots/05-slack-vip-support-escalation-alerts.png)
+![Slack VIP Support Escalations](05-slack-vip-support-escalation-alerts.png)
 
 ### 5. Global Error Audit Table (`Error_Logs`)
 Captures workflow name, failing node, error message, and timestamp whenever an execution exception occurs.
 
-![Airtable Workflow Error Logs](screenshots/06-airtable-workflow-error-logs.png)
+![Airtable Workflow Error Logs](06-airtable-workflow-error-logs.png)
 
 ---
 
@@ -66,14 +66,13 @@ Captures workflow name, failing node, error message, and timestamp whenever an e
 ## Repository Structure
 
 ```text
-├── n8n_Blueprint_AI_Support_Triage.json   # Importable n8n workflow blueprint (credentials stripped)
-├── screenshots/
-│   ├── 01-n8n-ai-support-ticket-triage-architecture.png
-│   ├── 02-airtable-support-tickets-master-log.png
-│   ├── 03-salesforce-vip-case-detail-ai-draft.png
-│   ├── 04-salesforce-support-cases-queue.png
-│   ├── 05-slack-vip-support-escalation-alerts.png
-│   └── 06-airtable-workflow-error-logs.png
+├── AI Customer Support & Ticket Triage Agent.json   # Importable n8n workflow blueprint (credentials stripped)
+├── 01-n8n-ai-support-ticket-triage-architecture.png
+├── 02-airtable-support-tickets-master-log.png
+├── 03-salesforce-vip-case-detail-ai-draft.png
+├── 04-salesforce-support-cases-queue.png
+├── 05-slack-vip-support-escalation-alerts.png
+├── 06-airtable-workflow-error-logs.png
 ├── LICENSE
 └── README.md
 ```
@@ -82,7 +81,7 @@ Captures workflow name, failing node, error message, and timestamp whenever an e
 
 ## Quick Setup & Testing
 
-1. **Import Blueprint:** Download `n8n_Blueprint_AI_Support_Triage.json` and import it into your n8n instance (`Workflows → Import from File`).
+1. **Import Blueprint:** Download `AI Customer Support & Ticket Triage Agent.json` and import it into your n8n instance (`Workflows → Import from File`).
 2. **Configure Credentials:** Connect your **Salesforce OAuth2**, **Google Gemini API**, **Airtable Personal Access Token**, and **Slack OAuth2** credentials.
 3. **Provision Custom Salesforce Case Fields:**
    * `AI_Draft_Response__c` (`Text Area (Long)`)
