@@ -1,0 +1,1109 @@
+{
+  "name": "AI Customer Support & Ticket Triage Agent",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "inbound-support-triage",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.3,
+      "position": [
+        0,
+        0
+      ],
+      "id": "b7ebcdbb-7956-4611-8089-f90944ec77d0",
+      "name": "Webhook",
+      "webhookId": "f32a16ec-6f89-4c15-b088-9b0441ae540d"
+    },
+    {
+      "parameters": {
+        "jsCode": "const results = [];\n\nfor (const item of $input.all()) {\n  const raw = item.json.body ? item.json.body : item.json;\n\n  const customerName = String(raw.customer_name || raw.name || 'Unknown Customer').trim();\n  const cleanEmail = String(raw.customer_email || raw.email || '').trim().toLowerCase();\n  const rawSubject = String(raw.subject || '').trim();\n  const subject = rawSubject.length > 0 ? rawSubject : 'General Support Inquiry';\n  const cleanMessage = String(raw.message || raw.body || '')\n    .replace(/<[^>]*>/g, ' ')\n    .replace(/\\s+/g, ' ')\n    .trim();\n\n  // Deterministic idempotency key (or use incoming ticket_id/event_id if provided)\n  const idempotencyKey = raw.event_id\n    ? String(raw.event_id).trim()\n    : `${cleanEmail}::${subject.toLowerCase()}`;\n\n  results.push({\n    json: {\n      customerName,\n      cleanEmail,\n      subject,\n      cleanMessage,\n      idempotencyKey\n    }\n  });\n}\n\nreturn results;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ],
+      "id": "9a630e5a-1aa9-45ea-abfe-6027498e8c34",
+      "name": "Normalize Support Payload"
+    },
+    {
+      "parameters": {
+        "resource": "search",
+        "query": "=SELECT Id, Name, Email, Account.Id, Account.Name, Account.Rating FROM Contact WHERE Email = '{{ $json.cleanEmail }}' LIMIT 1"
+      },
+      "type": "n8n-nodes-base.salesforce",
+      "typeVersion": 1.2,
+      "position": [
+        624,
+        0
+      ],
+      "id": "19c1649f-1459-4027-8a7d-27cae017bf4a",
+      "name": "Lookup Contact & VIP Tier",
+      "alwaysOutputData": true,
+      "credentials": {
+        "salesforceOAuth2Api": {
+          "id": "po7VMtLyeiaFF6if",
+          "name": "Salesforce account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "=define",
+        "text": "=You are a Tier-2 Customer Support Triage Specialist. Analyze the incoming support ticket and CRM VIP status below. Return ONLY valid raw JSON with no markdown backticks or extra commentary:\n\n{\n  \"category\": \"Billing\" | \"Technical Bug\" | \"Feature Request\" | \"Account Access\" | \"General\",\n  \"priority\": \"Critical\" | \"High\" | \"Normal\" | \"Low\",\n  \"sentiment\": \"Frustrated\" | \"Neutral\" | \"Positive\",\n  \"draft_reply\": \"Empathetic, clear 3-4 sentence response addressing their specific issue and outlining next steps\"\n}\n\nEscalation Rules: Any production outage, API 500 error, billing lock, or frustrated VIP contact MUST be rated Critical or High.\n\nCustomer Name: {{ $('Normalize Support Payload').item.json.customerName }}\nCustomer Email: {{ $('Normalize Support Payload').item.json.cleanEmail }}\nSalesforce Account Rating: {{ $('Lookup Contact & VIP Tier').item.json.Account?.Rating || 'Standard / Unmatched' }}\nSubject: {{ $('Normalize Support Payload').item.json.subject }}\nMessage: {{ $('Normalize Support Payload').item.json.cleanMessage }}\n",
+        "messages": {
+          "messageValues": []
+        },
+        "batching": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        832,
+        0
+      ],
+      "id": "b52b34c6-4180-4aae-a97e-b13189f7cacd",
+      "name": "AI Triage & Reply Drafter",
+      "retryOnFail": true
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.1-flash-lite-preview",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        944,
+        144
+      ],
+      "id": "2ce2e077-22f6-4d09-886f-8337833fc70b",
+      "name": "Google Gemini Chat Model",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "yiWf5ZCv98vJNEM8",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "upsert",
+        "base": {
+          "__rl": true,
+          "value": "appFh0a2gGG7Q9K0D",
+          "mode": "list",
+          "cachedResultName": "Support_Ops_Hub",
+          "cachedResultUrl": "https://airtable.com/appFh0a2gGG7Q9K0D"
+        },
+        "table": {
+          "__rl": true,
+          "value": "tblDOMPc3vMfqSEiO",
+          "mode": "list",
+          "cachedResultName": "Support_Tickets",
+          "cachedResultUrl": "https://airtable.com/appFh0a2gGG7Q9K0D/tblDOMPc3vMfqSEiO"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Is_VIP": "={{ $json.isVip }}",
+            "Customer_Name": "={{ $json.customerName }}",
+            "Customer_Email": "={{ $json.cleanEmail }}",
+            "Subject": "={{ $json.subject }}",
+            "Message_Body": "={{ $json.cleanMessage }}",
+            "Category": "={{ $json.category }}",
+            "Priority": "={{ $json.priority }}",
+            "Sentiment": "={{ $json.sentiment }}",
+            "AI_Draft_Reply": "={{ $json.draft_reply }}",
+            "Status": "={{ $json.ticketStatus }}",
+            "Idempotency_Key": "={{ $json.idempotencyKey }}"
+          },
+          "matchingColumns": [
+            "Idempotency_Key"
+          ],
+          "schema": [
+            {
+              "id": "id",
+              "displayName": "id",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": true,
+              "removed": true
+            },
+            {
+              "id": "Ticket_ID",
+              "displayName": "Ticket_ID",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": true,
+              "removed": true
+            },
+            {
+              "id": "Customer_Name",
+              "displayName": "Customer_Name",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Customer_Email",
+              "displayName": "Customer_Email",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Subject",
+              "displayName": "Subject",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Message_Body",
+              "displayName": "Message_Body",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Category",
+              "displayName": "Category",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "options",
+              "options": [
+                {
+                  "name": "Billing",
+                  "value": "Billing"
+                },
+                {
+                  "name": "Technical Bug",
+                  "value": "Technical Bug"
+                },
+                {
+                  "name": "Feature Request",
+                  "value": "Feature Request"
+                },
+                {
+                  "name": "Account Access",
+                  "value": "Account Access"
+                },
+                {
+                  "name": "General",
+                  "value": "General"
+                }
+              ],
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Priority",
+              "displayName": "Priority",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "options",
+              "options": [
+                {
+                  "name": "Critical",
+                  "value": "Critical"
+                },
+                {
+                  "name": "High",
+                  "value": "High"
+                },
+                {
+                  "name": "Normal",
+                  "value": "Normal"
+                },
+                {
+                  "name": "Low",
+                  "value": "Low"
+                }
+              ],
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Sentiment",
+              "displayName": "Sentiment",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "options",
+              "options": [
+                {
+                  "name": "Frustrated",
+                  "value": "Frustrated"
+                },
+                {
+                  "name": "Neutral",
+                  "value": "Neutral"
+                },
+                {
+                  "name": "Positive",
+                  "value": "Positive"
+                }
+              ],
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Is_VIP",
+              "displayName": "Is_VIP",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "AI_Draft_Reply",
+              "displayName": "AI_Draft_Reply",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Salesforce_Case_ID",
+              "displayName": "Salesforce_Case_ID",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "options",
+              "options": [
+                {
+                  "name": "Open",
+                  "value": "Open"
+                },
+                {
+                  "name": "Escalated",
+                  "value": "Escalated"
+                },
+                {
+                  "name": "Auto-Drafted",
+                  "value": "Auto-Drafted"
+                }
+              ],
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Created_At",
+              "displayName": "Created_At",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": true,
+              "removed": true
+            },
+            {
+              "id": "Idempotency_Key",
+              "displayName": "Idempotency_Key",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.2,
+      "position": [
+        1504,
+        0
+      ],
+      "id": "6c5dc424-30d7-4a3b-89f6-cef4c30a3ffb",
+      "name": "Log Ticket to Airtable",
+      "retryOnFail": true,
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "Tlgkp2yKqCW2M442",
+          "name": "Airtable Personal Access Token account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "case",
+        "type": "Other",
+        "additionalFields": {
+          "contactId": "={{ $('Parse AI Triage & VIP Flag').item.json.salesforceContactId }}",
+          "customFieldsUi": {
+            "customFieldsValues": [
+              {
+                "fieldId": "AI_Draft_Response__c",
+                "value": "={{ $('Parse AI Triage & VIP Flag').item.json.draft_reply }}\n"
+              },
+              {
+                "fieldId": "Idempotency_Key__c",
+                "value": "={{ $('Parse AI Triage & VIP Flag').item.json.idempotencyKey }}"
+              }
+            ]
+          },
+          "description": "=[AI Triage: {{ $('Parse AI Triage & VIP Flag').item.json.priority }} | {{ $('Parse AI Triage & VIP Flag').item.json.category }} | Sentiment: {{ $('Parse AI Triage & VIP Flag').item.json.sentiment }} | VIP: {{ $('Parse AI Triage & VIP Flag').item.json.isVip }}]  Customer Message: {{ $('Parse AI Triage & VIP Flag').item.json.cleanMessage }}",
+          "origin": "Web",
+          "priority": "={{ $('Parse AI Triage & VIP Flag').item.json.priority === 'Critical' || $('Parse AI Triage & VIP Flag').item.json.priority === 'High' ? 'High' : $('Parse AI Triage & VIP Flag').item.json.priority === 'Low' ? 'Low' : 'Medium' }}\n",
+          "status": "={{ $('Parse AI Triage & VIP Flag').item.json.priority === 'Critical' ? 'Escalated' : 'New' }}\n",
+          "subject": "={{ $('Parse AI Triage & VIP Flag').item.json.subject }}",
+          "suppliedEmail": "={{ $('Parse AI Triage & VIP Flag').item.json.cleanEmail }}",
+          "suppliedName": "={{ $('Parse AI Triage & VIP Flag').item.json.customerName }}"
+        }
+      },
+      "type": "n8n-nodes-base.salesforce",
+      "typeVersion": 1.2,
+      "position": [
+        1808,
+        0
+      ],
+      "id": "66399e43-7d16-4050-8ca6-22c0575e0d75",
+      "name": "Create Salesforce Case",
+      "credentials": {
+        "salesforceOAuth2Api": {
+          "id": "po7VMtLyeiaFF6if",
+          "name": "Salesforce account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const ticket = $('Normalize Support Payload').first().json;\nconst contact = $('Lookup Contact & VIP Tier').first().json || {};\nconst aiRaw = $input.first().json.text || $input.first().json.output || JSON.stringify($input.first().json);\n\nlet parsed;\ntry {\n  const cleaned = String(aiRaw).replace(/```json/gi, '').replace(/```/g, '').trim();\n  parsed = JSON.parse(cleaned);\n} catch (e) {\n  parsed = {\n    category: 'General',\n    priority: 'High',\n    sentiment: 'Neutral',\n    draft_reply: 'Thank you for reaching out to our support team. We have received your message and a specialist is reviewing your request now.'\n  };\n}\n\nconst rawRating = contact.Account?.Rating || contact['Account.Rating'] || '';\nconst isVip = String(rawRating).trim().toLowerCase() === 'hot';\nconst salesforceContactId = contact.Id || '';\n\nlet finalPriority = parsed.priority || 'Normal';\nif (isVip && (finalPriority === 'Normal' || finalPriority === 'Low')) {\n  finalPriority = 'High';\n}\n\nreturn [\n  {\n    json: {\n      idempotencyKey: ticket.idempotencyKey || `${ticket.cleanEmail}::${ticket.subject.toLowerCase()}`,\n      customerName: ticket.customerName,\n      cleanEmail: ticket.cleanEmail,\n      subject: ticket.subject,\n      cleanMessage: ticket.cleanMessage,\n      category: parsed.category || 'General',\n      priority: finalPriority,\n      sentiment: parsed.sentiment || 'Neutral',\n      draft_reply: parsed.draft_reply,\n      isVip,\n      salesforceContactId,\n      ticketStatus: finalPriority === 'Critical' ? 'Escalated' : 'Auto-Drafted'\n    }\n  }\n];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1168,
+        0
+      ],
+      "id": "6a57e8a3-fd13-457d-9c96-81bddf62382f",
+      "name": "Parse AI Triage & VIP Flag"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "base": {
+          "__rl": true,
+          "value": "appFh0a2gGG7Q9K0D",
+          "mode": "list",
+          "cachedResultName": "Support_Ops_Hub",
+          "cachedResultUrl": "https://airtable.com/appFh0a2gGG7Q9K0D"
+        },
+        "table": {
+          "__rl": true,
+          "value": "tblDOMPc3vMfqSEiO",
+          "mode": "list",
+          "cachedResultName": "Support_Tickets",
+          "cachedResultUrl": "https://airtable.com/appFh0a2gGG7Q9K0D/tblDOMPc3vMfqSEiO"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Is_VIP": "={{ $('Parse AI Triage & VIP Flag').item.json.isVip }}",
+            "id": "={{ $('Log Ticket to Airtable').item.json.id }}",
+            "Salesforce_Case_ID": "={{ $('Create Salesforce Case').item.json.id || $('Log Ticket to Airtable').item.json.fields.Salesforce_Case_ID }}\n"
+          },
+          "matchingColumns": [
+            "id"
+          ],
+          "schema": [
+            {
+              "id": "id",
+              "displayName": "id",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": true,
+              "removed": false
+            },
+            {
+              "id": "Ticket_ID",
+              "displayName": "Ticket_ID",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": true,
+              "removed": true
+            },
+            {
+              "id": "Customer_Name",
+              "displayName": "Customer_Name",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Customer_Email",
+              "displayName": "Customer_Email",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Subject",
+              "displayName": "Subject",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Message_Body",
+              "displayName": "Message_Body",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Category",
+              "displayName": "Category",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "options",
+              "options": [
+                {
+                  "name": "Billing",
+                  "value": "Billing"
+                },
+                {
+                  "name": "Technical Bug",
+                  "value": "Technical Bug"
+                },
+                {
+                  "name": "Feature Request",
+                  "value": "Feature Request"
+                },
+                {
+                  "name": "Account Access",
+                  "value": "Account Access"
+                },
+                {
+                  "name": "General",
+                  "value": "General"
+                }
+              ],
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Priority",
+              "displayName": "Priority",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "options",
+              "options": [
+                {
+                  "name": "Critical",
+                  "value": "Critical"
+                },
+                {
+                  "name": "High",
+                  "value": "High"
+                },
+                {
+                  "name": "Normal",
+                  "value": "Normal"
+                },
+                {
+                  "name": "Low",
+                  "value": "Low"
+                }
+              ],
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Sentiment",
+              "displayName": "Sentiment",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "options",
+              "options": [
+                {
+                  "name": "Frustrated",
+                  "value": "Frustrated"
+                },
+                {
+                  "name": "Neutral",
+                  "value": "Neutral"
+                },
+                {
+                  "name": "Positive",
+                  "value": "Positive"
+                }
+              ],
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Is_VIP",
+              "displayName": "Is_VIP",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "AI_Draft_Reply",
+              "displayName": "AI_Draft_Reply",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Salesforce_Case_ID",
+              "displayName": "Salesforce_Case_ID",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "options",
+              "options": [
+                {
+                  "name": "Open",
+                  "value": "Open"
+                },
+                {
+                  "name": "Escalated",
+                  "value": "Escalated"
+                },
+                {
+                  "name": "Auto-Drafted",
+                  "value": "Auto-Drafted"
+                }
+              ],
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Created_At",
+              "displayName": "Created_At",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": true,
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.2,
+      "position": [
+        2112,
+        0
+      ],
+      "id": "4ccf8b53-e479-4cad-9796-fd5711abe5a1",
+      "name": "Sync Case ID to Airtable",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "Tlgkp2yKqCW2M442",
+          "name": "Airtable Personal Access Token account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "aed03566-00cf-423f-8db7-a093f7a48591",
+              "leftValue": "={{ (['Critical', 'High'].includes($('Parse AI Triage & VIP Flag').item.json.priority) || $('Parse AI Triage & VIP Flag').item.json.isVip === true) && ($('Create Salesforce Case').item.json.id || '').startsWith('500') }}\n",
+              "rightValue": "Critical",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        2432,
+        0
+      ],
+      "id": "773091a6-c66c-4e32-bb1b-a8918ed94297",
+      "name": "Is Critical, High, or VIP?"
+    },
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "C0D0155U58B",
+          "mode": "list",
+          "cachedResultName": "support-escalations"
+        },
+        "text": "=🚨 *Urgent Support Ticket ({{ $('Parse AI Triage & VIP Flag').item.json.priority }} | {{ $('Parse AI Triage & VIP Flag').item.json.category }})*\n*Customer:* {{ $('Parse AI Triage & VIP Flag').item.json.customerName }} ({{ $('Parse AI Triage & VIP Flag').item.json.cleanEmail }}) — *VIP:* {{ $('Parse AI Triage & VIP Flag').item.json.isVip }}\n*Subject:* {{ $('Parse AI Triage & VIP Flag').item.json.subject }}\n*Suggested Reply:* {{ $('Parse AI Triage & VIP Flag').item.json.draft_reply }}\n*Salesforce Case ID:* `{{ $('Create Salesforce Case').item.json.id }}`\n",
+        "otherOptions": {}
+      },
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.7,
+      "position": [
+        2768,
+        -144
+      ],
+      "id": "bc17c208-b72d-4e23-bda7-1489b50b443d",
+      "name": "Alert #support-escalations",
+      "webhookId": "e8eef6ef-506b-458a-8526-f183751cceac",
+      "credentials": {
+        "slackOAuth2Api": {
+          "id": "a1ba9ipw2uhy6XqN",
+          "name": "Slack account 2"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        2432,
+        288
+      ],
+      "id": "4c4c10c3-a138-462c-8988-76732b97a3ba",
+      "name": "Error Trigger"
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "base": {
+          "__rl": true,
+          "value": "appFh0a2gGG7Q9K0D",
+          "mode": "list",
+          "cachedResultName": "Support_Ops_Hub",
+          "cachedResultUrl": "https://airtable.com/appFh0a2gGG7Q9K0D"
+        },
+        "table": {
+          "__rl": true,
+          "value": "tblQkG1Aou74rjAy1",
+          "mode": "list",
+          "cachedResultName": "Error_Logs",
+          "cachedResultUrl": "https://airtable.com/appFh0a2gGG7Q9K0D/tblQkG1Aou74rjAy1"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Workflow_Name": "={{ $workflow.name }}",
+            "Node_Name": "={{ $json.execution.lastNodeExecuted }}",
+            "Error_Message": "={{ $json.execution.error.message }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Error_ID",
+              "displayName": "Error_ID",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": true,
+              "removed": true
+            },
+            {
+              "id": "Workflow_Name",
+              "displayName": "Workflow_Name",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Node_Name",
+              "displayName": "Node_Name",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Error_Message",
+              "displayName": "Error_Message",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Timestamp",
+              "displayName": "Timestamp",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": true,
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.2,
+      "position": [
+        2768,
+        288
+      ],
+      "id": "28d32425-8101-4f91-aa0d-d911abca0ad5",
+      "name": "Create in Error_Logs",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "Tlgkp2yKqCW2M442",
+          "name": "Airtable Personal Access Token account"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        2768,
+        80
+      ],
+      "id": "19afcba5-537a-49e1-abed-12ab900c3e7c",
+      "name": "Standard Queue (No Slack Ping)"
+    },
+    {
+      "parameters": {
+        "content": "# 1. Webhook Intake & Input Normalization\n",
+        "height": 736,
+        "width": 752,
+        "color": 4
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -240,
+        -288
+      ],
+      "typeVersion": 1,
+      "id": "e0520759-cf9d-43fb-b72c-3c43cb1bc956",
+      "name": "Sticky Note"
+    },
+    {
+      "parameters": {
+        "content": "# 2. CRM VIP Lookup & AI Ticket Triage\n",
+        "height": 736,
+        "width": 784
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        544,
+        -288
+      ],
+      "typeVersion": 1,
+      "id": "79e6e945-e4ff-4674-aa53-4eb744d960a4",
+      "name": "Sticky Note1"
+    },
+    {
+      "parameters": {
+        "content": "# 3. Idempotent Airtable & Salesforce Case Sync\n",
+        "height": 736,
+        "width": 896,
+        "color": 5
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        1360,
+        -288
+      ],
+      "typeVersion": 1,
+      "id": "8da61061-ac10-4d34-ae92-86a43e43e061",
+      "name": "Sticky Note2"
+    },
+    {
+      "parameters": {
+        "content": "# 4. VIP/Critical Slack Escalation & Error Net\n",
+        "height": 736,
+        "width": 880,
+        "color": 3
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        2288,
+        -288
+      ],
+      "typeVersion": 1,
+      "id": "9a71d588-9f58-452e-8f93-35b91b98e91f",
+      "name": "Sticky Note3"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Normalize Support Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Support Payload": {
+      "main": [
+        [
+          {
+            "node": "Lookup Contact & VIP Tier",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lookup Contact & VIP Tier": {
+      "main": [
+        [
+          {
+            "node": "AI Triage & Reply Drafter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Triage & Reply Drafter",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Triage & Reply Drafter": {
+      "main": [
+        [
+          {
+            "node": "Parse AI Triage & VIP Flag",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Ticket to Airtable": {
+      "main": [
+        [
+          {
+            "node": "Create Salesforce Case",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse AI Triage & VIP Flag": {
+      "main": [
+        [
+          {
+            "node": "Log Ticket to Airtable",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Salesforce Case": {
+      "main": [
+        [
+          {
+            "node": "Sync Case ID to Airtable",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sync Case ID to Airtable": {
+      "main": [
+        [
+          {
+            "node": "Is Critical, High, or VIP?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Critical, High, or VIP?": {
+      "main": [
+        [
+          {
+            "node": "Alert #support-escalations",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Standard Queue (No Slack Ping)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Create in Error_Logs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "errorWorkflow": "K9VllPrpkVsOA6XV",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "versionId": "b6637856-9ef1-4e4e-b668-1f7c9b282b90",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "2ecc245549ebbc0fefca10f41ba92e600869d54f0210e55cbd3396c1dd112dac"
+  },
+  "nodeGroups": [],
+  "id": "K9VllPrpkVsOA6XV",
+  "tags": []
+}
